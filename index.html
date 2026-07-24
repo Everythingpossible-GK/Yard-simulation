@@ -3,106 +3,175 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Container Yard Simulator</title>
+    <title>Real-Time Container Yard Map Simulation</title>
     <style>
-        body {
+        html, body, #map {
+            height: 100%;
+            margin: 0;
+            padding: 0;
             font-family: Arial, sans-serif;
-            background-color: #f4f4f9;
-            text-align: center;
-            padding: 20px;
         }
-        canvas {
-            border: 2px solid #333;
-            background-color: #e2e8f0;
-            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
-        }
-        .controls {
-            margin-top: 15px;
-        }
-        button {
-            padding: 10px 20px;
-            font-size: 16px;
-            cursor: pointer;
-            background-color: #007bff;
-            color: white;
-            border: none;
-            border-radius: 5px;
-        }
-        button:hover {
-            background-color: #0056b3;
+        .control-panel {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            background: white;
+            padding: 15px;
+            z-index: 5;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.3);
+            border-radius: 8px;
         }
     </style>
 </head>
 <body>
 
-    <h2>Container Terminal Yard Layout Simulator</h2>
-    <p>Visualizing 20ft (Blue) and 40ft (Orange) container blocks with equipment aisles.</p>
-    
-    <canvas id="yardCanvas" width="800" height="500"></canvas>
-    
-    <div class="controls">
-        <button onclick="drawYard()">Refresh Yard Layout</button>
+    <div class="control-panel">
+        <h3>Terminal Yard Simulation</h3>
+        <p>Real-time equipment tracking over Google Maps</p>
+        <button onclick="toggleSimulation()">Toggle Simulation</button>
     </div>
 
+    <div id="map"></div>
+
+    <!-- Load Google Maps API (Replace YOUR_API_KEY with your actual key) -->
+    <script async defer src="https://maps.googleapis.com/maps/api/js?key=YOUR_API_KEY&v=weekly&callback=initMap"></script>
+
     <script>
-        const canvas = document.getElementById('yardCanvas');
-        const ctx = canvas.getContext('2d');
+        let map;
+        let yardOverlay;
+        let isSimulating = true;
 
-        function drawYard() {
-            // Clear canvas
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
+        // Simulated Terminal Equipment (Trucks / Reach Stackers moving around lat/lng)
+        let vehicles = [
+            { id: 1, lat: 25.276987, lng: 55.296249, targetLat: 25.278500, targetLng: 55.298000, speed: 0.00005 },
+            { id: 2, lat: 25.278500, lng: 55.298000, targetLat: 25.276987, targetLng: 55.296249, speed: 0.00003 }
+        ];
 
-            // 1. Draw Yard Background / Asphalt
-            ctx.fillStyle = "#cbd5e1";
-            ctx.fillRect(0, 0, canvas.width, canvas.height);
+        function initMap() {
+            // 1. Initialize Google Map centered over a sample port/yard area
+            map = new google.maps.Map(document.getElementById("map"), {
+                center: { lat: 25.2775, lng: 55.2970 },
+                zoom: 17,
+                mapTypeId: "satellite", // Satellite view works best for terminal yards
+                tilt: 45
+            });
 
-            // 2. Draw Drive Aisles (Truck/Reach Stacker Lanes)
-            ctx.fillStyle = "#94a3b8";
-            ctx.fillRect(50, 0, 60, canvas.height);  // Main aisle 1
-            ctx.fillRect(380, 0, 60, canvas.height); // Main aisle 2
-            ctx.fillRect(710, 0, 60, canvas.height); // Main aisle 3
+            // 2. Create Custom Overlay for Canvas Rendering
+            yardOverlay = new YardCanvasOverlay(map);
 
-            // 3. Draw Container Blocks
-            // We will loop and draw individual container footprints
-            drawBlock(120, 30, 6, 10); // Block A
-            drawBlock(450, 30, 6, 10); // Block B
+            // 3. Start Animation Loop
+            requestAnimationFrame(updateSimulation);
         }
 
-        function drawBlock(startX, startY, rows, slotsPerBlock) {
-            const containerWidth = 35;  // Scale representation for 20ft
-            const containerHeight = 20;
-            const gap = 3;
+        // Custom Overlay Class to bind HTML Canvas to Google Maps Lat/Lng
+        class YardCanvasOverlay extends google.maps.OverlayView {
+            constructor(map) {
+                super();
+                this.canvas = document.createElement('canvas');
+                this.canvas.style.position = 'absolute';
+                this.canvas.style.pointerEvents = 'none'; // Let mouse events pass through to map
+                this.setMap(map);
+            }
 
-            for (let r = 0; r < rows; r++) {
-                for (let s = 0; s < slotsPerBlock; s++) {
-                    let x = startX + (r * (containerWidth + gap));
-                    let y = startY + (s * (containerHeight + gap));
+            onAdd() {
+                const panes = this.getPanes();
+                panes.overlayLayer.appendChild(this.canvas);
+            }
 
-                    // Randomly assign whether slot has a 20ft or 40ft container, or is empty
-                    let type = Math.random();
+            draw() {
+                const projection = this.getProjection();
+                if (!projection) return;
+
+                const bounds = map.getBounds();
+                if (!bounds) return;
+
+                // Resize canvas to match map container size
+                const div = this.getPanes().overlayLayer;
+                const width = div.clientWidth;
+                const height = div.clientHeight;
+                this.canvas.width = width;
+                this.canvas.height = height;
+
+                const ctx = this.canvas.getContext('2d');
+                ctx.clearRect(0, 0, width, height);
+
+                // --- DRAW YARD BLOCKS (Geographically Bound) ---
+                // Example Yard Block Bounding Box corners
+                let blockSW = projection.fromLatLngToDivPixel(new google.maps.LatLng(25.2765, 55.2955));
+                let blockNE = projection.fromLatLngToDivPixel(new google.maps.LatLng(25.2780, 55.2975));
+
+                if (blockSW && blockNE) {
+                    ctx.fillStyle = "rgba(37, 99, 235, 0.4)"; // Semi-transparent blue for container stack zone
+                    ctx.strokeStyle = "#2563eb";
+                    ctx.lineWidth = 2;
+                    ctx.fillRect(blockSW.x, blockNE.y, blockNE.x - blockSW.x, blockSW.y - blockNE.y);
+                    ctx.strokeRect(blockSW.x, blockNE.y, blockNE.x - blockSW.x, blockSW.y - blockNE.y);
                     
-                    if (type > 0.3) {
-                        // 20ft Container (Blue)
-                        ctx.fillStyle = "#2563eb";
-                        ctx.fillRect(x, y, containerWidth, containerHeight);
-                        ctx.strokeStyle = "#1e40af";
-                        ctx.strokeRect(x, y, containerWidth, containerHeight);
-                    } else if (type > 0.1) {
-                        // 40ft Container (Orange - double length)
-                        ctx.fillStyle = "#ea580c";
-                        ctx.fillRect(x, y, containerWidth * 2, containerHeight);
-                        ctx.strokeStyle = "#c2410c";
-                        ctx.strokeRect(x, y, containerWidth * 2, containerHeight);
-                        s++; // Skip a slot since 40ft takes two 20ft slots
+                    ctx.fillStyle = "#ffffff";
+                    ctx.font = "14px Arial";
+                    ctx.fillText("Yard Block A (Capacity: ~450 TEU)", blockSW.x + 10, blockNE.y + 20);
+                }
+
+                // --- DRAW MOVING VEHICLES / TRUCKS ---
+                vehicles.forEach(v => {
+                    let pixel = projection.fromLatLngToDivPixel(new google.maps.LatLng(v.lat, v.lng));
+                    if (pixel) {
+                        ctx.fillStyle = "#f97316"; // Orange truck icon representation
+                        ctx.beginPath();
+                        ctx.arc(pixel.x, pixel.y, 8, 0, 2 * Math.PI);
+                        ctx.fill();
+                        ctx.lineWidth = 2;
+                        ctx.strokeStyle = "#ffffff";
+                        ctx.stroke();
+
+                        ctx.fillStyle = "#ffffff";
+                        ctx.font = "10px Arial";
+                        ctx.fillText(`Truck #${v.id}`, pixel.x + 12, pixel.y + 4);
                     }
-                    // If type < 0.1, leave empty (ground slot visible)
+                });
+            }
+
+            onRemove() {
+                if (this.canvas.parentElement) {
+                    this.canvas.parentElement.removeChild(this.canvas);
                 }
             }
         }
 
-        // Initial draw on load
-        drawYard();
-    </script>
+        // Simulation physics / movement loop
+        function updateSimulation() {
+            if (isSimulating) {
+                vehicles.forEach(v => {
+                    // Simple linear interpolation towards target destination
+                    let latDiff = v.targetLat - v.lat;
+                    let lngDiff = v.targetLng - v.lng;
+                    let distance = Math.sqrt(latDiff * latDiff + lngDiff * lngDiff);
 
+                    if (distance < 0.0001) {
+                        // Swap target to create a continuous patrol loop
+                        let tempLat = v.targetLat;
+                        let tempLng = v.targetLng;
+                        v.targetLat = v.lat;
+                        v.targetLng = v.lng;
+                        v.lat = tempLat;
+                        v.lng = tempLng;
+                    } else {
+                        v.lat += (latDiff / distance) * v.speed;
+                        v.lng += (lngDiff / distance) * v.speed;
+                    }
+                });
+
+                // Request canvas redraw via Google Maps overlay hook
+                if (yardOverlay) {
+                    yardOverlay.draw();
+                }
+            }
+            requestAnimationFrame(updateSimulation);
+        }
+
+        function toggleSimulation() {
+            isSimulating = !isSimulating;
+        }
+    </script>
 </body>
 </html>
