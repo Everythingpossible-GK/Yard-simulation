@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Container Yard Simulator</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.draw/1.0.4/leaflet.draw.css" />
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.draw/1.0.4/leaflet.draw.js"></script>
+    <style>
+        body { margin: 0; padding: 0; font-family: 'Inter', sans-serif; }
+        #app-container { display: flex; height: 100vh; width: 100vw; }
+        #map { flex-grow: 1; height: 100%; }
+        #sidebar { width: 300px; background: white; z-index: 1000; box-shadow: 2px 0 10px rgba(0,0,0,0.1); display: flex; flex-direction: column; }
+        .container-rect { cursor: grab; transition: opacity 0.2s; }
+        .container-rect.locked { stroke: #ef4444; stroke-width: 3; }
+    </style>
+</head>
+<body>
+    <div id="app-container">
+        <div id="sidebar" class="p-5">
+            <h1 class="text-xl font-bold mb-4 text-gray-800">Yard Simulator</h1>
+            <div class="space-y-2">
+                <button id="btn-20ft" class="w-full bg-emerald-600 text-white p-2 rounded hover:bg-emerald-700">Add 20ft Container</button>
+                <button id="btn-40ft" class="w-full bg-indigo-600 text-white p-2 rounded hover:bg-indigo-700">Add 40ft Container</button>
+                <button id="btn-clear" class="w-full bg-gray-200 p-2 rounded hover:bg-gray-300">Clear All</button>
+            </div>
+            <div class="mt-6 p-4 bg-blue-50 rounded text-sm text-blue-800">
+                <p><strong>Controls:</strong></p>
+                <ul class="list-disc ml-4 mt-2">
+                    <li>Use the <strong>Draw Tools</strong> on map to mark area.</li>
+                    <li><strong>Drag</strong> containers to move.</li>
+                    <li><strong>Right-click</strong> to rotate 90°.</li>
+                    <li><strong>Double-click</strong> to Lock/Unlock.</li>
+                </ul>
+            </div>
+            <div id="stats" class="mt-auto p-4 bg-gray-100 rounded">
+                Total Containers: <span id="stat-count" class="font-bold">0</span>
+            </div>
+        </div>
+        <div id="map"></div>
+    </div>
+
+    <script>
+        const map = L.map('map').setView([16.9458, 54.0083], 18);
+        L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+            attribution: 'Tiles &copy; Esri'
+        }).addTo(map);
+
+        const drawnItems = new L.FeatureGroup().addTo(map);
+        const containerGroup = new L.FeatureGroup().addTo(map);
+
+        const drawControl = new L.Control.Draw({
+            edit: { featureGroup: drawnItems },
+            draw: { polygon: true, rectangle: true, marker: false, circle: false, polyline: false }
+        });
+        map.addControl(drawControl);
+
+        let containerCount = 0;
+
+        function createContainer(type) {
+            const center = map.getCenter();
+            // Approx size for 20ft/40ft at this latitude
+            const size = type === '20ft' ? 0.00003 : 0.00006; 
+            
+            const rect = L.rectangle([
+                [center.lat - 0.00001, center.lng - size],
+                [center.lat + 0.00001, center.lng + size]
+            ], { 
+                color: type === '20ft' ? '#059669' : '#4f46e5', 
+                weight: 2,
+                fillOpacity: 0.6,
+                className: 'container-rect'
+            }).addTo(containerGroup);
+
+            rect.editing.enable();
+            let isLocked = false;
+
+            rect.on('contextmenu', (e) => {
+                const bounds = rect.getBounds();
+                const center = bounds.getCenter();
+                const width = bounds.getEast() - bounds.getWest();
+                const height = bounds.getNorth() - bounds.getSouth();
+                rect.setBounds([
+                    [center.lat - (width/2), center.lng - (height/2)],
+                    [center.lat + (width/2), center.lng + (height/2)]
+                ]);
+            });
+
+            rect.on('dblclick', () => {
+                isLocked = !isLocked;
+                isLocked ? rect.editing.disable() : rect.editing.enable();
+                rect.setStyle({ color: isLocked ? '#ef4444' : (type === '20ft' ? '#059669' : '#4f46e5') });
+            });
+
+            containerCount++;
+            document.getElementById('stat-count').innerText = containerCount;
+        }
+
+        document.getElementById('btn-20ft').onclick = () => createContainer('20ft');
+        document.getElementById('btn-40ft').onclick = () => createContainer('40ft');
+        document.getElementById('btn-clear').onclick = () => { containerGroup.clearLayers(); containerCount = 0; document.getElementById('stat-count').innerText = 0; };
+
+        map.on(L.Draw.Event.CREATED, (e) => drawnItems.addLayer(e.layer));
+    </script>
+</body>
+</html>
